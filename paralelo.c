@@ -30,6 +30,7 @@
 
 #define ARRAY_SIZE 1000000   /* testar tambem com 10000 e 100000 */
 #define PERFIL              1 /* 1 = imprime tempo/tamanho por processo (analise de carga) */
+#define EXPORTA_CSV         1 /* 1 = raiz grava arvore_np<np>.csv para desenhar a arvore */
 
 /* Bubble Sort: ordenacao por troca simples */
 void bs(int n, int *vetor)
@@ -174,6 +175,43 @@ int main(int argc, char **argv)
     MPI_Reduce(&tb_min_send,         &tbubble_min,     1, MPI_DOUBLE, MPI_MIN, 0, MPI_COMM_WORLD);
     MPI_Reduce(&t_bubble,            &tbubble_soma,    1, MPI_DOUBLE, MPI_SUM, 0, MPI_COMM_WORLD);
     MPI_Reduce(&t_wait,              &twait_max,       1, MPI_DOUBLE, MPI_MAX, 0, MPI_COMM_WORLD);
+
+#if EXPORTA_CSV
+    /* ------ coleta os dados de cada no na raiz para desenhar a arvore ------
+     * Todos os processos chamam o Gather (coletiva); so a raiz aloca buffers. */
+    int    *tam_arr = NULL, *folha_arr = NULL, *niv_arr = NULL;
+    double *tb_arr  = NULL, *tw_arr    = NULL;
+    if (my_rank == 0) {
+        tam_arr   = malloc(sizeof(int)    * size);
+        folha_arr = malloc(sizeof(int)    * size);
+        niv_arr   = malloc(sizeof(int)    * size);
+        tb_arr    = malloc(sizeof(double) * size);
+        tw_arr    = malloc(sizeof(double) * size);
+    }
+    MPI_Gather(&tam_vetor, 1, MPI_INT,    tam_arr,   1, MPI_INT,    0, MPI_COMM_WORLD);
+    MPI_Gather(&eh_folha,  1, MPI_INT,    folha_arr, 1, MPI_INT,    0, MPI_COMM_WORLD);
+    MPI_Gather(&meu_nivel, 1, MPI_INT,    niv_arr,   1, MPI_INT,    0, MPI_COMM_WORLD);
+    MPI_Gather(&t_bubble,  1, MPI_DOUBLE, tb_arr,    1, MPI_DOUBLE, 0, MPI_COMM_WORLD);
+    MPI_Gather(&t_wait,    1, MPI_DOUBLE, tw_arr,    1, MPI_DOUBLE, 0, MPI_COMM_WORLD);
+
+    if (my_rank == 0) {
+        char nome[64];
+        snprintf(nome, sizeof(nome), "arvore_np%d.csv", size);
+        FILE *f = fopen(nome, "w");
+        if (f) {
+            fprintf(f, "rank,pai,nivel,tam,papel,bubble,espera\n");
+            for (int r = 0; r < size; r++)
+                fprintf(f, "%d,%d,%d,%d,%s,%.6f,%.6f\n",
+                        r, (r == 0) ? -1 : (r - 1) / 2, niv_arr[r], tam_arr[r],
+                        folha_arr[r] ? "folha" : "interno", tb_arr[r], tw_arr[r]);
+            fclose(f);
+            printf("arvore exportada em %s\n", nome);
+        } else {
+            fprintf(stderr, "aviso: nao consegui escrever %s\n", nome);
+        }
+        free(tam_arr); free(folha_arr); free(niv_arr); free(tb_arr); free(tw_arr);
+    }
+#endif
 
     if (my_rank == 0) {
         double t_fim = MPI_Wtime();
